@@ -84,6 +84,8 @@
     .player-chip:hover { border-color: var(--gold); background: #1a4e2e; }
     .player-chip.selected { border-color: var(--gold); background: #2a5c1a; box-shadow: 0 0 0 2px #f0c04044; color: var(--gold-light); }
     .player-chip.used { opacity: 0.4; pointer-events: none; }
+    .player-chip { touch-action: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab; }
+    .player-ghost { position: fixed; z-index: 1000; pointer-events: none; transform: translate(-50%, -115%); padding: 9px 14px; border-radius: 10px; background: var(--gold); color: #211805; font-weight: bold; box-shadow: 0 4px 16px #0007; }
     .player-chip:active { transform: scale(0.97); }
     .known-sidebar .no-history { font-size: 0.78rem; color: var(--text-muted); font-style: italic; text-align: center; padding: 10px 0; }
     .active-game-warning { background: #2d3a1a; border: 1px solid #6a8a2a; border-radius: 8px; padding: 10px 14px; font-size: 0.82rem; color: #c8e060; margin-bottom: 14px; display: none; }
@@ -375,7 +377,7 @@
   <div class="setup-layout">
     <div class="known-sidebar">
       <h3>&#128101; Jogadores</h3>
-      <p class="hint">Toque no nome para preencher o próximo campo</p>
+      <p class="hint">Toque para preencher o próximo campo ou arraste o nome até o campo desejado.</p>
       <div id="chips-loading" style="font-size:0.76rem;color:var(--text-muted)">Carregando…</div>
       <div class="chips-list" id="chips-list"></div>
     </div>
@@ -539,7 +541,7 @@
   <div class="panel">
     <div class="panel-title">&#127922; Sortear Duplas</div>
     <p style="font-size:0.82rem;color:var(--text-muted);margin-bottom:16px;line-height:1.6">
-      Insira os 4 jogadores abaixo — ou arraste/toque os chips do histórico — e clique em Sortear.
+      Arraste cada nome até um campo ou toque no nome e depois no campo. Você também pode digitar.
     </p>
 
     <!-- Known players sidebar inline (chips strip) -->
@@ -552,25 +554,21 @@
       <div class="sorteio-input-wrap">
         <label>Jogador 1</label>
         <input id="s-p1" type="text" placeholder="Nome ou arraste..." maxlength="20"
-          ondragover="dragOver(event)" ondrop="dropOnInput(event,'s-p1')" ondragleave="dragLeave(event)"
           onclick="tapFillSorteio('s-p1')" oninput="clearSorteioResult()" />
       </div>
       <div class="sorteio-input-wrap">
         <label>Jogador 2</label>
         <input id="s-p2" type="text" placeholder="Nome ou arraste..." maxlength="20"
-          ondragover="dragOver(event)" ondrop="dropOnInput(event,'s-p2')" ondragleave="dragLeave(event)"
           onclick="tapFillSorteio('s-p2')" oninput="clearSorteioResult()" />
       </div>
       <div class="sorteio-input-wrap">
         <label>Jogador 3</label>
         <input id="s-p3" type="text" placeholder="Nome ou arraste..." maxlength="20"
-          ondragover="dragOver(event)" ondrop="dropOnInput(event,'s-p3')" ondragleave="dragLeave(event)"
           onclick="tapFillSorteio('s-p3')" oninput="clearSorteioResult()" />
       </div>
       <div class="sorteio-input-wrap">
         <label>Jogador 4</label>
         <input id="s-p4" type="text" placeholder="Nome ou arraste..." maxlength="20"
-          ondragover="dragOver(event)" ondrop="dropOnInput(event,'s-p4')" ondragleave="dragLeave(event)"
           onclick="tapFillSorteio('s-p4')" oninput="clearSorteioResult()" />
       </div>
     </div>
@@ -756,6 +754,7 @@
       [...names].sort().forEach(name => {
         const chip = document.createElement('div');
         chip.className = 'player-chip'; chip.textContent = name; chip.dataset.name = name;
+        enablePlayerDrag(chip);
         chip.addEventListener('click', e => { e.stopPropagation(); chipTapFill(name); });
         listEl.appendChild(chip);
       });
@@ -764,6 +763,85 @@
   }
 
   const playerInputs = ['p1','p2','p3','p4'];
+  function enablePlayerDrag(chip) {
+    let dragged = false;
+    chip.addEventListener('click', e => {
+      if (dragged) e.stopImmediatePropagation();
+    }, true);
+    chip.addEventListener('pointerdown', start => {
+      if (!start.isPrimary || start.button !== 0) return;
+      dragged = false;
+      const draw = chip.parentElement.id === 'sorteio-chips';
+      const fields = playerInputs.map(id => document.getElementById(draw ? 's-' + id : id));
+      const ghost = document.createElement('div');
+      ghost.className = 'player-ghost';
+      ghost.textContent = chip.dataset.name;
+      let target, frame, x, y;
+
+      function highlight() {
+        const field = fields.find(input => {
+          const r = input.parentElement.getBoundingClientRect();
+          return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+        });
+        if (field === target) return;
+        target?.classList.remove('drop-hover');
+        target = field;
+        target?.classList.add('drop-hover');
+      }
+      function scrollEdge() {
+        const step = y < 52 ? -7 : y > innerHeight - 52 ? 7 : 0;
+        if (step) {
+          window.scrollBy(0, step);
+          highlight();
+        }
+        frame = requestAnimationFrame(scrollEdge);
+      }
+      function move(e) {
+        if (e.pointerId !== start.pointerId) return;
+        x = e.clientX;
+        y = e.clientY;
+        if (!dragged) {
+          if (Math.hypot(x - start.clientX, y - start.clientY) < 8) return;
+          dragged = true;
+          document.activeElement?.blur();
+          document.body.appendChild(ghost);
+          frame = requestAnimationFrame(scrollEdge);
+        }
+        ghost.style.left = x + 'px';
+        ghost.style.top = y + 'px';
+        highlight();
+      }
+      function finish(e) {
+        if (e.pointerId !== start.pointerId) return;
+        chip.removeEventListener('pointermove', move);
+        chip.removeEventListener('pointerup', finish);
+        chip.removeEventListener('pointercancel', finish);
+        chip.removeEventListener('lostpointercapture', finish);
+        cancelAnimationFrame(frame);
+        ghost.remove();
+        if (dragged && e.type === 'pointerup') {
+          x = e.clientX;
+          y = e.clientY;
+          highlight();
+          if (target) {
+            target.value = chip.dataset.name;
+            target.dispatchEvent(new Event('input', { bubbles: true }));
+            if (draw) {
+              sorteioSelectedChip = null;
+              clearSorteioChips();
+            }
+          }
+        }
+        target?.classList.remove('drop-hover');
+      }
+      chip.setPointerCapture(start.pointerId);
+      chip.addEventListener('pointermove', move);
+      chip.addEventListener('pointerup', finish);
+      chip.addEventListener('pointercancel', finish);
+      chip.addEventListener('lostpointercapture', finish);
+    });
+  }
+
   function getNextEmptyInput() { return playerInputs.find(id => !document.getElementById(id).value.trim()); }
   function chipTapFill(name) {
     const targetId = getNextEmptyInput();
@@ -773,7 +851,7 @@
   }
   function updateChipsUsed() {
     const filled = playerInputs.map(id => document.getElementById(id).value.trim().toLowerCase());
-    document.querySelectorAll('.player-chip').forEach(c => {
+    document.querySelectorAll('#chips-list .player-chip').forEach(c => {
       c.classList.toggle('used', filled.includes(c.dataset.name.toLowerCase()));
     });
   }
@@ -1408,9 +1486,9 @@
       if (!names.size) { wrap.innerHTML = '<span style="font-size:0.76rem;color:var(--text-muted);font-style:italic">Nenhum histórico ainda</span>'; return; }
       [...names].sort().forEach(name => {
         const chip = document.createElement('div');
-        chip.className = 'player-chip'; chip.textContent = name; chip.draggable = true; chip.dataset.name = name;
+        chip.className = 'player-chip'; chip.textContent = name; chip.dataset.name = name;
         chip.style.cssText = 'padding:5px 10px;font-size:0.8rem;';
-        chip.addEventListener('dragstart', e => { e.dataTransfer.setData('text/plain', name); sorteioSelectedChip = null; clearSorteioChips(); });
+        enablePlayerDrag(chip);
         chip.addEventListener('click', e => {
           e.stopPropagation();
           if (sorteioSelectedChip === name) { sorteioSelectedChip = null; clearSorteioChips(); }
